@@ -1,4 +1,5 @@
 import re
+import time
 import asyncio
 import streamlit as st
 from google import genai
@@ -29,7 +30,6 @@ st.markdown("""
         color: #f8fafc;
     }
 
-    /* Compact Premium Header */
     .app-header {
         text-align: center;
         padding: 12px 0 20px 0;
@@ -61,7 +61,6 @@ st.markdown("""
         color: #c7d2fe;
     }
 
-    /* Home Menu Cards (Buttons) */
     div.stButton > button {
         width: 100%;
         border-radius: 16px;
@@ -80,7 +79,6 @@ st.markdown("""
         transform: translateY(-2px);
     }
 
-    /* Primary Action Button */
     div.stButton > button[kind="primary"] {
         background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
         border: none;
@@ -88,7 +86,6 @@ st.markdown("""
         box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
     }
 
-    /* Answer Card */
     .answer-card {
         background: rgba(15, 23, 42, 0.85);
         border: 1px solid rgba(129, 140, 248, 0.28);
@@ -100,7 +97,6 @@ st.markdown("""
         font-size: 15px;
     }
 
-    /* Section Title */
     .page-title {
         font-size: 22px;
         font-weight: 800;
@@ -122,7 +118,35 @@ if not api_key:
     st.stop()
 
 client = genai.Client(api_key=api_key)
-MODEL_NAME = "gemini-3.8-flash"
+
+# --- Smart Auto-Fallback & Auto-Retry Function ---
+FALLBACK_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-2.0-flash"
+]
+
+def ask_gemini(contents):
+    last_error = None
+    for model_name in FALLBACK_MODELS:
+        for attempt in range(2):  # Har model par 2 baar try karega
+            try:
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=contents
+                )
+                return res.text
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                # Agar server busy (503) ya rate limit (429) ho toh 1.5 sec ruk kar retry/switch karega
+                if "503" in err_str or "429" in err_str or "UNAVAILABLE" in err_str:
+                    time.sleep(1.5)
+                    continue
+                else:
+                    # Agar model not found (404) ho toh turant agle backup model par jaye
+                    break
+    raise RuntimeError("Server abhi bahut busy hai. Kripya 5 second baad dobara try karein.")
 
 # --- Session State Setup ---
 if "page" not in st.session_state:
@@ -286,8 +310,7 @@ elif st.session_state.page == "tutor":
                     STUDENT REQUEST: {user_query}
                     """
                     contents.append(prompt)
-                    res = client.models.generate_content(model=MODEL_NAME, contents=contents)
-                    ans = res.text
+                    ans = ask_gemini(contents)
 
                     if st.session_state.voice_on:
                         try:
@@ -296,7 +319,7 @@ elif st.session_state.page == "tutor":
                             pass
                     st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
                 except Exception as e:
-                    st.error(f"Error: {str(e)}")
+                    st.warning(str(e))
 
 # ==========================================================
 # PAGE 4: DAILY MCQ
@@ -323,10 +346,10 @@ elif st.session_state.page == "mcq":
                     Write in {target_language}. Give 4 options (A, B, C, D) for each question, and put the Answer Key at the very bottom.
                     """
                     contents.append(prompt)
-                    res = client.models.generate_content(model=MODEL_NAME, contents=contents)
-                    st.markdown(f'<div class="answer-card">{res.text}</div>', unsafe_allow_html=True)
+                    ans = ask_gemini(contents)
+                    st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
                 except Exception as e:
-                    st.error(f"Error: {str(e)}")
+                    st.warning(str(e))
 
 # ==========================================================
 # PAGE 5: ANSWER CHECKER
@@ -356,11 +379,7 @@ elif st.session_state.page == "checker":
                     3. Exact mistakes or missing keywords/diagrams.
                     4. Short improved answer for full marks.
                     """
-                    res = client.models.generate_content(
-                        model=MODEL_NAME,
-                        contents=[types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt]
-                    )
-                    fb = res.text
+                    fb = ask_gemini([types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt])
                     if st.session_state.voice_on:
                         try:
                             st.audio(generate_voice(fb, voice_id), format="audio/mp3")
@@ -368,5 +387,5 @@ elif st.session_state.page == "checker":
                             pass
                     st.markdown(f'<div class="answer-card">{fb}</div>', unsafe_allow_html=True)
                 except Exception as e:
-                    st.error(f"Error: {str(e)}")
-    
+                    st.warning(str(e))
+        
