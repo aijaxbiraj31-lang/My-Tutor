@@ -531,3 +531,13 @@ elif st.session_state.page == "checker":
                     3. Exact mistakes or missing keywords/diagrams.
                     4. Short improved answer for full marks.
                     """
+                    fb = ask_gemini([types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt])
+                    if st.session_state.voice_on:
+                        try:
+                            st.audio(generate_voice(fb, voice_id), format="audio/mp3")
+                        except Exception:
+                            pass
+                    st.markdown(f'<div class="answer-card">{fb}</div>', unsafe_allow_html=True)
+                except Exception as e:
+                    st.warning(str(e))
+   
