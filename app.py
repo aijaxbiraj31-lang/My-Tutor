@@ -122,12 +122,13 @@ if not api_key:
     st.stop()
 
 client = genai.Client(api_key=api_key)
+MODEL_NAME = "gemini-3.8-flash"
 
 # --- Session State Setup ---
 if "page" not in st.session_state:
     st.session_state.page = "home"
 if "saved_notes" not in st.session_state:
-    st.session_state.saved_notes = []  # List of dicts: {name, bytes, mime}
+    st.session_state.saved_notes = []
 if "voice_label" not in st.session_state:
     st.session_state.voice_label = "Hindi (Swara - Female)"
 if "voice_on" not in st.session_state:
@@ -246,7 +247,7 @@ elif st.session_state.page == "tutor":
         go_to("home")
 
     st.markdown('<div class="page-title">🎓 AI Home Tutor</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Apne upload kiye huye notes se koi bhi doubt puchein.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Upload kiye huye notes se koi bhi doubt puchein, ya poora topic samjhein.</div>', unsafe_allow_html=True)
 
     if not st.session_state.saved_notes:
         st.warning("Abhi koi notes upload nahi hain. Pehle Upload Notes mein ja kar photo/PDF add karein.")
@@ -259,36 +260,43 @@ elif st.session_state.page == "tutor":
             "2-Mark Short Answer"
         ])
         audio_q = st.audio_input("🎙️ Bol kar sawal puchein")
-        text_q = st.text_area("✍️ Ya yahan likhein", placeholder="Jaise: Ye topic simple bhasha mein samjhao...", height=80)
+        text_q = st.text_area(
+            "✍️ Ya yahan likhein (Khali chhodein toh poora uploaded page samjhayega)",
+            placeholder="Jaise: Ye topic simple bhasha mein samjhao...",
+            height=80
+        )
 
         if st.button("Samjho 🚀", type="primary"):
-            if not text_q.strip() and not audio_q:
-                st.warning("Kripya sawal likhein ya mic se bolein.")
-            else:
-                with st.spinner("AI Tutor answer taiyar kar raha hai..."):
-                    try:
-                        contents = [types.Part.from_bytes(data=n["bytes"], mime_type=n["mime"]) for n in st.session_state.saved_notes]
-                        if audio_q:
-                            contents.append(types.Part.from_bytes(data=audio_q.getvalue(), mime_type="audio/wav"))
-                        prompt = f"""
-                        You are a warm, expert Indian Home Tutor.
-                        STRICT RULE: Answer ONLY using the uploaded notes. If missing, politely say so in {target_language}.
-                        LANGUAGE: Write the entire response in {target_language}.
-                        FORMAT: {style}.
-                        QUESTION: {text_q if text_q.strip() else "Answer the student's audio question."}
-                        """
-                        contents.append(prompt)
-                        res = client.models.generate_content(model="gemini-2.5-flash", contents=contents)
-                        ans = res.text
+            with st.spinner("AI Tutor aapke notes padh kar samjha raha hai..."):
+                try:
+                    contents = [types.Part.from_bytes(data=n["bytes"], mime_type=n["mime"]) for n in st.session_state.saved_notes]
+                    if audio_q:
+                        contents.append(types.Part.from_bytes(data=audio_q.getvalue(), mime_type="audio/wav"))
 
-                        if st.session_state.voice_on:
-                            try:
-                                st.audio(generate_voice(ans, voice_id), format="audio/mp3")
-                            except Exception:
-                                pass
-                        st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
-                    except Exception as e:
-                        st.error(f"Error: {str(e)}")
+                    user_query = text_q.strip() if text_q.strip() else (
+                        "Listen to the student's audio question and answer it." if audio_q
+                        else "Explain the entire uploaded notes/page step-by-step like a home tutor so the student understands everything clearly."
+                    )
+
+                    prompt = f"""
+                    You are a warm, expert Indian Home Tutor teaching a student directly from their uploaded notes/book pages.
+                    STRICT RULE: Base your explanation and answers ONLY on the uploaded notes/data. Do not add outside syllabus topics. If the student asks something that is not in the uploaded notes, politely tell them in {target_language} that this topic is not in their uploaded notes.
+                    LANGUAGE: Write the entire response in {target_language} so it sounds natural when spoken aloud.
+                    FORMAT: {style}.
+                    STUDENT REQUEST: {user_query}
+                    """
+                    contents.append(prompt)
+                    res = client.models.generate_content(model=MODEL_NAME, contents=contents)
+                    ans = res.text
+
+                    if st.session_state.voice_on:
+                        try:
+                            st.audio(generate_voice(ans, voice_id), format="audio/mp3")
+                        except Exception:
+                            pass
+                    st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
+                except Exception as e:
+                    st.error(f"Error: {str(e)}")
 
 # ==========================================================
 # PAGE 4: DAILY MCQ
@@ -315,7 +323,7 @@ elif st.session_state.page == "mcq":
                     Write in {target_language}. Give 4 options (A, B, C, D) for each question, and put the Answer Key at the very bottom.
                     """
                     contents.append(prompt)
-                    res = client.models.generate_content(model="gemini-2.5-flash", contents=contents)
+                    res = client.models.generate_content(model=MODEL_NAME, contents=contents)
                     st.markdown(f'<div class="answer-card">{res.text}</div>', unsafe_allow_html=True)
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
@@ -349,7 +357,7 @@ elif st.session_state.page == "checker":
                     4. Short improved answer for full marks.
                     """
                     res = client.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model=MODEL_NAME,
                         contents=[types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt]
                     )
                     fb = res.text
@@ -361,3 +369,4 @@ elif st.session_state.page == "checker":
                     st.markdown(f'<div class="answer-card">{fb}</div>', unsafe_allow_html=True)
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
+    
