@@ -1,12 +1,12 @@
-import os
+import io
 import re
-import json
 import time
 import hashlib
 import secrets
 import asyncio
-import mimetypes
+import requests
 import streamlit as st
+from pypdf import PdfReader
 from google import genai
 from google.genai import types
 import edge_tts
@@ -19,28 +19,39 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# --- Storage Setup ---
-DATA_DIR = "tutor_storage"
-USERS_FILE = os.path.join(DATA_DIR, "users.json")
-SESSIONS_FILE = os.path.join(DATA_DIR, "sessions.json")
-NOTES_BASE_DIR = os.path.join(DATA_DIR, "notes")
-SESSION_DURATION = 5 * 3600  # 5 Hours in seconds
+# --- Secrets Check ---
+GEMINI_KEY = st.secrets.get("GEMINI_API_KEY")
+SUPABASE_URL = st.secrets.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = st.secrets.get("SUPABASE_KEY")
 
-os.makedirs(NOTES_BASE_DIR, exist_ok=True)
+if not GEMINI_KEY or not SUPABASE_URL or not SUPABASE_KEY:
+    st.error("Secrets missing hain! Streamlit Settings > Secrets mein GEMINI_API_KEY, SUPABASE_URL, aur SUPABASE_KEY teeno add karein.")
+    st.stop()
 
-def load_json(path):
-    if os.path.exists(path):
-        try:
-            with open(path, "r") as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    return {}
+client = genai.Client(api_key=GEMINI_KEY)
+SESSION_DURATION = 5 * 3600  # 5 Hours
 
-def save_json(path, data):
-    with open(path, "w") as f:
-        json.dump(data, f)
+# --- Supabase Fast REST Helper ---
+SB_HEADERS = {
+    "apikey": SUPABASE_KEY,
+    "Authorization": f"Bearer {SUPABASE_KEY}",
+    "Content-Type": "application/json",
+    "Prefer": "return=representation"
+}
 
+def sb_get(table, params):
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, params=params, timeout=15)
+    return r.json() if r.status_code == 200 else []
+
+def sb_post(table, payload):
+    r = requests.post(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, json=payload, timeout=20)
+    return r.status_code in (200, 201)
+
+def sb_delete(table, params):
+    r = requests.delete(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, params=params, timeout=15)
+    return r.status_code in (200, 204)
+
+# --- Auth & 5-Hour Session ---
 def hash_pin(pin):
     return hashlib.sha256(pin.strip().encode()).hexdigest()
 
@@ -48,13 +59,12 @@ def clean_username(u):
     return re.sub(r"[^a-zA-Z0-9_]", "", u.strip().lower())
 
 def create_session(username):
-    sessions = load_json(SESSIONS_FILE)
     token = secrets.token_urlsafe(16)
-    sessions[token] = {
-        "user": username,
-        "expires": time.time() + SESSION_DURATION
-    }
-    save_json(SESSIONS_FILE, sessions)
+    sb_post("sessions", {
+        "token": token,
+        "username": username,
+        "expires_at": time.time() + SESSION_DURATION
+    })
     st.query_params["session"] = token
     st.session_state.logged_in_user = username
 
@@ -64,223 +74,28 @@ def check_active_session():
     token = st.query_params.get("session")
     if not token:
         return None
-    sessions = load_json(SESSIONS_FILE)
-    info = sessions.get(token)
-    if info and time.time() < info.get("expires", 0):
-        st.session_state.logged_in_user = info["user"]
-        return info["user"]
-    # Expired token cleanup
-    if token in sessions:
-        del sessions[token]
-        save_json(SESSIONS_FILE, sessions)
+    rows = sb_get("sessions", {"token": f"eq.{token}", "select": "*"})
+    if rows and time.time() < rows[0].get("expires_at", 0):
+        st.session_state.logged_in_user = rows[0]["username"]
+        return rows[0]["username"]
+    if rows:
+        sb_delete("sessions", {"token": f"eq.{token}"})
     st.query_params.clear()
     return None
 
 def logout_user():
     token = st.query_params.get("session")
     if token:
-        sessions = load_json(SESSIONS_FILE)
-        if token in sessions:
-            del sessions[token]
-            save_json(SESSIONS_FILE, sessions)
+        sb_delete("sessions", {"token": f"eq.{token}"})
     st.query_params.clear()
     st.session_state.logged_in_user = None
     st.session_state.page = "home"
     st.rerun()
 
-# --- Per-User Notes Storage ---
-def get_user_dir(username):
-    udir = os.path.join(NOTES_BASE_DIR, username)
-    os.makedirs(udir, exist_ok=True)
-    return udir
-
-def load_saved_notes(username):
-    udir = get_user_dir(username)
-    notes = []
-    for fname in sorted(os.listdir(udir)):
-        fpath = os.path.join(udir, fname)
-        if os.path.isfile(fpath):
-            mime, _ = mimetypes.guess_type(fpath)
-            if not mime:
-                mime = "application/pdf" if fname.lower().endswith(".pdf") else "image/jpeg"
-            with open(fpath, "rb") as f:
-                notes.append({
-                    "name": fname,
-                    "bytes": f.read(),
-                    "mime": mime
-                })
-    return notes
-
-def save_files_to_disk(username, files):
-    udir = get_user_dir(username)
-    for f in files:
-        safe_name = os.path.basename(f.name)
-        fpath = os.path.join(udir, safe_name)
-        with open(fpath, "wb") as out:
-            out.write(f.getvalue())
-
-def clear_all_notes(username):
-    udir = get_user_dir(username)
-    for fname in os.listdir(udir):
-        fpath = os.path.join(udir, fname)
-        if os.path.isfile(fpath):
-            os.remove(fpath)
-
-# --- Premium Font (Plus Jakarta Sans) & Clean Mobile App CSS ---
-st.markdown("""
-<style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-
-    #MainMenu, footer, header {visibility: hidden;}
-
-    html, body, [class*="css"], .stApp, button, input, textarea, select {
-        font-family: 'Plus Jakarta Sans', sans-serif !important;
-    }
-
-    .stApp {
-        background: radial-gradient(circle at top, #17153b 0%, #0b0f19 55%, #05070d 100%);
-        color: #f8fafc;
-    }
-
-    .app-header {
-        text-align: center;
-        padding: 12px 0 20px 0;
-    }
-    .app-title {
-        font-size: 30px;
-        font-weight: 800;
-        letter-spacing: -0.5px;
-        background: linear-gradient(90deg, #ffffff 0%, #a5b4fc 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
-        margin: 0;
-    }
-    .app-sub {
-        color: #94a3b8;
-        font-size: 13px;
-        font-weight: 500;
-        margin-top: 4px;
-    }
-    .status-pill {
-        display: inline-block;
-        margin-top: 12px;
-        padding: 5px 14px;
-        border-radius: 999px;
-        font-size: 12px;
-        font-weight: 600;
-        background: rgba(99, 102, 241, 0.15);
-        border: 1px solid rgba(129, 140, 248, 0.35);
-        color: #c7d2fe;
-    }
-
-    div.stButton > button {
-        width: 100%;
-        border-radius: 16px;
-        padding: 16px 20px;
-        font-size: 16px;
-        font-weight: 700;
-        background: rgba(30, 41, 59, 0.65);
-        border: 1px solid rgba(148, 163, 184, 0.2);
-        color: #f8fafc;
-        transition: all 0.2s ease;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-    }
-    div.stButton > button:hover {
-        border-color: #818cf8;
-        background: rgba(49, 46, 129, 0.55);
-        transform: translateY(-2px);
-    }
-
-    div.stButton > button[kind="primary"] {
-        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-        border: none;
-        padding: 14px 20px;
-        box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
-    }
-
-    .answer-card {
-        background: rgba(15, 23, 42, 0.85);
-        border: 1px solid rgba(129, 140, 248, 0.28);
-        border-left: 4px solid #818cf8;
-        border-radius: 16px;
-        padding: 18px;
-        margin-top: 14px;
-        line-height: 1.65;
-        font-size: 15px;
-    }
-
-    .page-title {
-        font-size: 22px;
-        font-weight: 800;
-        margin: 8px 0 4px 0;
-        color: #ffffff;
-    }
-    .page-desc {
-        font-size: 13px;
-        color: #94a3b8;
-        margin-bottom: 16px;
-    }
-</style>
-""", unsafe_allow_html=True)
-
-# --- Check Login First ---
-current_user = check_active_session()
-
-if not current_user:
-    st.markdown("""
-    <div class="app-header">
-        <div class="app-title">🎓 TutorAI Pro</div>
-        <div class="app-sub">Login karein — 5 ghante tak auto-login aur personal notes storage</div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    auth_tab1, auth_tab2 = st.tabs(["🔑 Login", "✨ New Account"])
-
-    with auth_tab1:
-        login_user = st.text_input("Mobile Number ya Username", placeholder="Jaise: rahul123", key="l_user")
-        login_pin = st.text_input("4-Digit PIN", type="password", placeholder="****", key="l_pin")
-        if st.button("Login Karein 🚀", type="primary", key="l_btn"):
-            u = clean_username(login_user)
-            users = load_json(USERS_FILE)
-            if not u or not login_pin.strip():
-                st.warning("Username aur PIN dono dalein.")
-            elif u in users and users[u] == hash_pin(login_pin):
-                create_session(u)
-                st.rerun()
-            else:
-                st.error("Galat Username ya PIN. Agar naya account hai toh 'New Account' tab mein register karein.")
-
-    with auth_tab2:
-        reg_user = st.text_input("Apna Mobile Number ya Username chunein", placeholder="Jaise: rahul123", key="r_user")
-        reg_pin = st.text_input("4-Digit PIN banayein", type="password", placeholder="****", key="r_pin")
-        if st.button("Account Banayein ✅", type="primary", key="r_btn"):
-            u = clean_username(reg_user)
-            users = load_json(USERS_FILE)
-            if len(u) < 3 or len(reg_pin.strip()) < 4:
-                st.warning("Username kam se kam 3 akshar aur PIN kam se kam 4 digit ka hona chahiye.")
-            elif u in users:
-                st.error("Ye Username pehle se bana hua hai. Login tab se login karein.")
-            else:
-                users[u] = hash_pin(reg_pin)
-                save_json(USERS_FILE, users)
-                create_session(u)
-                st.success("Account ban gaya! Login ho raha hai...")
-                st.rerun()
-
-    st.stop()
-
-# --- API Key Check ---
-api_key = st.secrets.get("GEMINI_API_KEY")
-if not api_key:
-    st.error("API Key missing hai! Streamlit Settings > Secrets mein GEMINI_API_KEY add karein.")
-    st.stop()
-
-client = genai.Client(api_key=api_key)
-
-# --- Smart Auto-Fallback & Auto-Retry Function ---
+# --- Smart Auto-Fallback Gemini Call ---
 FALLBACK_MODELS = [
-    "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
     "gemini-2.0-flash"
 ]
 
@@ -288,30 +103,70 @@ def ask_gemini(contents):
     for model_name in FALLBACK_MODELS:
         for _ in range(2):
             try:
-                res = client.models.generate_content(
-                    model=model_name,
-                    contents=contents
-                )
+                res = client.models.generate_content(model=model_name, contents=contents)
                 return res.text
             except Exception as e:
-                err_str = str(e)
-                if "503" in err_str or "429" in err_str or "UNAVAILABLE" in err_str:
-                    time.sleep(1.5)
+                err = str(e)
+                if "503" in err or "429" in err or "UNAVAILABLE" in err:
+                    time.sleep(1.2)
                     continue
-                else:
-                    break
-    raise RuntimeError("Server abhi bahut busy hai. Kripya 5 second baad dobara try karein.")
+                break
+    raise RuntimeError("Server abhi busy hai. Kripya 5 second baad try karein.")
 
-# --- Session State Setup ---
-if "page" not in st.session_state:
-    st.session_state.page = "home"
-if "voice_label" not in st.session_state:
-    st.session_state.voice_label = "Hindi (Swara - Female)"
-if "voice_on" not in st.session_state:
-    st.session_state.voice_on = True
+# --- Fast Indexing & Search (Within Seconds Answer) ---
+def split_chunks(text, chunk_size=1200):
+    text = re.sub(r"\s+", " ", text).strip()
+    return [text[i:i+chunk_size] for i in range(0, len(text), chunk_size) if text[i:i+chunk_size].strip()]
 
-# Current user ke saved notes load honge
-saved_notes = load_saved_notes(current_user)
+def extract_and_store_file(username, uploaded_file):
+    fname = uploaded_file.name
+    fbytes = uploaded_file.getvalue()
+    extracted_text = ""
+
+    # 1. Fast PDF text extraction (0.1 sec)
+    if fname.lower().endswith(".pdf"):
+        try:
+            reader = PdfReader(io.BytesIO(fbytes))
+            pages_txt = [p.extract_text() or "" for p in reader.pages]
+            extracted_text = "\n".join(pages_txt).strip()
+        except Exception:
+            extracted_text = ""
+
+    # 2. Image ya Scanned PDF ke liye ek baar Gemini OCR
+    if len(extracted_text) < 40:
+        mime = uploaded_file.type or ("application/pdf" if fname.lower().endswith(".pdf") else "image/jpeg")
+        ocr_prompt = "Extract ALL text, headings, formulas, and key diagram labels from this page accurately. Return only the extracted study text."
+        extracted_text = ask_gemini([types.Part.from_bytes(data=fbytes, mime_type=mime), ocr_prompt])
+
+    chunks = split_chunks(extracted_text)
+    if not chunks:
+        return 0
+
+    rows = [{"username": username, "book_name": fname, "page_text": c} for c in chunks]
+    sb_post("book_chunks", rows)
+    return len(rows)
+
+def get_user_books(username):
+    rows = sb_get("book_chunks", {"username": f"eq.{username}", "select": "book_name"})
+    return sorted(list({r["book_name"] for r in rows}))
+
+def search_relevant_chunks(username, query, top_k=5):
+    rows = sb_get("book_chunks", {"username": f"eq.{username}", "select": "book_name,page_text"})
+    if not rows:
+        return []
+    if not query.strip():
+        return rows[:top_k]
+
+    words = [w for w in re.findall(r"\w+", query.lower()) if len(w) > 2]
+    scored = []
+    for r in rows:
+        txt_lower = (r["book_name"] + " " + r["page_text"]).lower()
+        score = sum(txt_lower.count(w) for w in words)
+        scored.append((score, r))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    best = [r for s, r in scored[:top_k] if s > 0]
+    return best if best else rows[:top_k]
 
 # --- Voice Config ---
 VOICE_OPTIONS = {
@@ -340,34 +195,133 @@ def generate_voice(text, voice_id):
     clean_text = re.sub(r"\s+", " ", clean_text).strip()[:2500]
     return asyncio.run(_tts_async(clean_text, voice_id))
 
-def go_to(page_name):
-    st.session_state.page = page_name
+# --- Premium Font (Plus Jakarta Sans) & Clean Mobile App CSS ---
+st.markdown("""
+<style>
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+    #MainMenu, footer, header {visibility: hidden;}
+
+    html, body, [class*="css"], .stApp, button, input, textarea, select {
+        font-family: 'Plus Jakarta Sans', sans-serif !important;
+    }
+
+    .stApp {
+        background: radial-gradient(circle at top, #17153b 0%, #0b0f19 55%, #05070d 100%);
+        color: #f8fafc;
+    }
+
+    .app-header { text-align: center; padding: 12px 0 20px 0; }
+    .app-title {
+        font-size: 30px; font-weight: 800; letter-spacing: -0.5px;
+        background: linear-gradient(90deg, #ffffff 0%, #a5b4fc 100%);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin: 0;
+    }
+    .app-sub { color: #94a3b8; font-size: 13px; font-weight: 500; margin-top: 4px; }
+    .status-pill {
+        display: inline-block; margin-top: 12px; padding: 5px 14px; border-radius: 999px;
+        font-size: 12px; font-weight: 600; background: rgba(99, 102, 241, 0.15);
+        border: 1px solid rgba(129, 140, 248, 0.35); color: #c7d2fe;
+    }
+
+    div.stButton > button {
+        width: 100%; border-radius: 16px; padding: 16px 20px; font-size: 16px; font-weight: 700;
+        background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(148, 163, 184, 0.2);
+        color: #f8fafc; transition: all 0.2s ease; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+    div.stButton > button:hover {
+        border-color: #818cf8; background: rgba(49, 46, 129, 0.55); transform: translateY(-2px);
+    }
+    div.stButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+        border: none; padding: 14px 20px; box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
+    }
+    .answer-card {
+        background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(129, 140, 248, 0.28);
+        border-left: 4px solid #818cf8; border-radius: 16px; padding: 18px;
+        margin-top: 14px; line-height: 1.65; font-size: 15px;
+    }
+    .page-title { font-size: 22px; font-weight: 800; margin: 8px 0 4px 0; color: #ffffff; }
+    .page-desc { font-size: 13px; color: #94a3b8; margin-bottom: 16px; }
+</style>
+""", unsafe_allow_html=True)
+
+# --- Check Login ---
+current_user = check_active_session()
+
+if not current_user:
+    st.markdown("""
+    <div class="app-header">
+        <div class="app-title">🎓 TutorAI Pro</div>
+        <div class="app-sub">Permanent Cloud Library • 5-Hour Auto-Login</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    t1, t2 = st.tabs(["🔑 Login", "✨ New Account"])
+    with t1:
+        lu = st.text_input("Mobile Number ya Username", placeholder="Jaise: rahul123", key="lu")
+        lp = st.text_input("4-Digit PIN", type="password", placeholder="****", key="lp")
+        if st.button("Login Karein 🚀", type="primary", key="lb"):
+            u = clean_username(lu)
+            rows = sb_get("users", {"username": f"eq.{u}", "select": "*"})
+            if rows and rows[0]["pin_hash"] == hash_pin(lp):
+                create_session(u)
+                st.rerun()
+            else:
+                st.error("Galat Username ya PIN. Naye user hain toh 'New Account' banayein.")
+
+    with t2:
+        ru = st.text_input("Apna Username / Mobile chunein", placeholder="Jaise: rahul123", key="ru")
+        rp = st.text_input("4-Digit PIN banayein", type="password", placeholder="****", key="rp")
+        if st.button("Account Banayein ✅", type="primary", key="rb"):
+            u = clean_username(ru)
+            if len(u) < 3 or len(rp.strip()) < 4:
+                st.warning("Username kam se kam 3 akshar aur PIN 4 digit ka hona chahiye.")
+            elif sb_get("users", {"username": f"eq.{u}", "select": "username"}):
+                st.error("Ye Username pehle se bana hai. Login karein.")
+            else:
+                sb_post("users", {"username": u, "pin_hash": hash_pin(rp)})
+                create_session(u)
+                st.rerun()
+    st.stop()
+
+# --- App State ---
+if "page" not in st.session_state:
+    st.session_state.page = "home"
+if "voice_label" not in st.session_state:
+    st.session_state.voice_label = "Hindi (Swara - Female)"
+if "last_tutor_ans" not in st.session_state:
+    st.session_state.last_tutor_ans = ""
+if "last_check_ans" not in st.session_state:
+    st.session_state.last_check_ans = ""
+
+def go_to(p):
+    st.session_state.page = p
     st.rerun()
 
 voice_id, target_language = VOICE_OPTIONS[st.session_state.voice_label]
+user_books = get_user_books(current_user)
 
 # ==========================================================
 # PAGE 1: CLEAN HOME SCREEN
 # ==========================================================
 if st.session_state.page == "home":
-    notes_count = len(saved_notes)
-    status_text = f"👤 {current_user} • ✅ {notes_count} Notes Saved" if notes_count > 0 else f"👤 {current_user} • 📂 Upload Notes karein"
-
+    status_text = f"👤 {current_user} • 📚 {len(user_books)} Books Saved" if user_books else f"👤 {current_user} • 📂 Upload Books karein"
     st.markdown(f"""
     <div class="app-header">
         <div class="app-title">🎓 TutorAI Pro</div>
-        <div class="app-sub">Aapka Personal AI Home Tutor</div>
+        <div class="app-sub">Aapki Permanent AI Study Library</div>
         <div class="status-pill">{status_text}</div>
     </div>
     """, unsafe_allow_html=True)
 
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("📂 Upload Notes", use_container_width=True):
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("📂 Upload Books", use_container_width=True):
             go_to("upload")
         if st.button("⚡ Daily MCQ", use_container_width=True):
             go_to("mcq")
-    with col2:
+    with c2:
         if st.button("🎓 AI Home Tutor", use_container_width=True):
             go_to("tutor")
         if st.button("✅ Answer Checker", use_container_width=True):
@@ -380,54 +334,52 @@ if st.session_state.page == "home":
             list(VOICE_OPTIONS.keys()),
             index=list(VOICE_OPTIONS.keys()).index(st.session_state.voice_label)
         )
-        st.session_state.voice_on = st.toggle("🔊 Voice Reply On", value=st.session_state.voice_on)
         st.markdown("---")
         if st.button("🚪 Logout", use_container_width=True):
             logout_user()
 
 # ==========================================================
-# PAGE 2: UPLOAD NOTES
+# PAGE 2: UPLOAD BOOKS (Permanent Cloud Indexing)
 # ==========================================================
 elif st.session_state.page == "upload":
     if st.button("← Back to Home"):
         go_to("home")
 
-    st.markdown('<div class="page-title">📂 Upload Notes</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Ek baar save kar dein—aapke account mein saare notes store rahenge.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-title">📂 Upload Books & Notes</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Ek baar upload karein—ye aapke cloud database mein hamesha save rahega.</div>', unsafe_allow_html=True)
 
-    files = st.file_uploader(
-        "Photos ya PDF select karein",
-        type=["pdf", "png", "jpg", "jpeg", "webp"],
-        accept_multiple_files=True
-    )
+    files = st.file_uploader("Book PDFs ya Notes ki Photos select karein", type=["pdf", "png", "jpg", "jpeg", "webp"], accept_multiple_files=True)
 
     if files:
-        if st.button("Save Notes ✅", type="primary"):
-            save_files_to_disk(current_user, files)
-            st.success("Notes save ho gaye hain!")
-            st.rerun()
+        if st.button("Cloud mein Save Karein ☁️", type="primary"):
+            with st.spinner("Aapki books read aur permanently index ho rahi hain..."):
+                total_chunks = 0
+                for f in files:
+                    total_chunks += extract_and_store_file(current_user, f)
+                st.success(f"Done! {len(files)} file(s) permanently save ho gayi hain. Ab kabhi bhi 2 second mein sawal puchein!")
+                st.rerun()
 
-    if saved_notes:
-        st.write("**Saved Files:**")
-        for item in saved_notes:
-            st.caption(f"📄 {item['name']}")
-        if st.button("Clear All Notes 🗑️"):
-            clear_all_notes(current_user)
+    if user_books:
+        st.write("**Aapki Saved Library:**")
+        for b in user_books:
+            st.caption(f"📘 {b}")
+        if st.button("Clear All Saved Books 🗑️"):
+            sb_delete("book_chunks", {"username": f"eq.{current_user}"})
             st.rerun()
 
 # ==========================================================
-# PAGE 3: AI HOME TUTOR
+# PAGE 3: AI HOME TUTOR (2-3 Second Super-Fast Answer)
 # ==========================================================
 elif st.session_state.page == "tutor":
     if st.button("← Back to Home"):
         go_to("home")
 
     st.markdown('<div class="page-title">🎓 AI Home Tutor</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Upload kiye huye notes se koi bhi doubt puchein, ya poora topic samjhein.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Apni saved library se koi bhi sawal puchein—answer turant aayega.</div>', unsafe_allow_html=True)
 
-    if not saved_notes:
-        st.warning("Abhi koi notes upload nahi hain. Pehle Upload Notes mein ja kar photo/PDF add karein.")
-        if st.button("📂 Upload Notes par jayein", type="primary"):
+    if not user_books:
+        st.warning("Abhi koi book saved nahi hai. Pehle Upload Books mein ja kar add karein.")
+        if st.button("📂 Upload Books par jayein", type="primary"):
             go_to("upload")
     else:
         style = st.selectbox("Answer Format", [
@@ -436,42 +388,41 @@ elif st.session_state.page == "tutor":
             "2-Mark Short Answer"
         ])
         audio_q = st.audio_input("🎙️ Bol kar sawal puchein")
-        text_q = st.text_area(
-            "✍️ Ya yahan likhein (Khali chhodein toh poora uploaded page samjhayega)",
-            placeholder="Jaise: Ye topic simple bhasha mein samjhao...",
-            height=80
-        )
+        text_q = st.text_area("✍️ Ya yahan likhein", placeholder="Jaise: Photosynthesis kya hota hai? ya Chapter 2 samjhao...", height=80)
 
-        if st.button("Samjho 🚀", type="primary"):
-            with st.spinner("AI Tutor aapke notes padh kar samjha raha hai..."):
+        if st.button("Samjho ⚡", type="primary"):
+            with st.spinner("Library search karke answer nikal raha hai..."):
                 try:
-                    contents = [types.Part.from_bytes(data=n["bytes"], mime_type=n["mime"]) for n in saved_notes]
+                    matched = search_relevant_chunks(current_user, text_q, top_k=5)
+                    context_text = "\n\n".join([f"[Book: {m['book_name']}]\n{m['page_text']}" for m in matched])
+
+                    contents = []
                     if audio_q:
                         contents.append(types.Part.from_bytes(data=audio_q.getvalue(), mime_type="audio/wav"))
 
-                    user_query = text_q.strip() if text_q.strip() else (
-                        "Listen to the student's audio question and answer it." if audio_q
-                        else "Explain the entire uploaded notes/page step-by-step like a home tutor so the student understands everything clearly."
-                    )
-
                     prompt = f"""
-                    You are a warm, expert Indian Home Tutor teaching a student directly from their uploaded notes/book pages.
-                    STRICT RULE: Base your explanation and answers ONLY on the uploaded notes/data. Do not add outside syllabus topics. If the student asks something that is not in the uploaded notes, politely tell them in {target_language} that this topic is not in their uploaded notes.
-                    LANGUAGE: Write the entire response in {target_language} so it sounds natural when spoken aloud.
+                    You are a fast, warm Indian Home Tutor.
+                    STUDY MATERIAL FROM STUDENT'S SAVED BOOKS:
+                    {context_text}
+
+                    STRICT RULE: Answer ONLY using the study material above. If missing, politely say so in {target_language}.
+                    LANGUAGE: Write clearly in {target_language}.
                     FORMAT: {style}.
-                    STUDENT REQUEST: {user_query}
+                    STUDENT QUESTION: {text_q.strip() if text_q.strip() else "Listen to the student's audio question (or explain the main topic from the study material above)."}
                     """
                     contents.append(prompt)
-                    ans = ask_gemini(contents)
-
-                    if st.session_state.voice_on:
-                        try:
-                            st.audio(generate_voice(ans, voice_id), format="audio/mp3")
-                        except Exception:
-                            pass
-                    st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
+                    st.session_state.last_tutor_ans = ask_gemini(contents)
                 except Exception as e:
                     st.warning(str(e))
+
+        if st.session_state.last_tutor_ans:
+            st.markdown(f'<div class="answer-card">{st.session_state.last_tutor_ans}</div>', unsafe_allow_html=True)
+            if st.button("🔊 Awaaz mein Suno"):
+                with st.spinner("Voice ban rahi hai..."):
+                    try:
+                        st.audio(generate_voice(st.session_state.last_tutor_ans, voice_id), format="audio/mp3")
+                    except Exception:
+                        st.info("Voice generate nahi ho payi, dobara try karein.")
 
 # ==========================================================
 # PAGE 4: DAILY MCQ
@@ -481,24 +432,27 @@ elif st.session_state.page == "mcq":
         go_to("home")
 
     st.markdown('<div class="page-title">⚡ Daily MCQ Practice</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Apne notes se turant exam-level MCQs banayein.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Apni saved books se turant exam-level MCQs banayein.</div>', unsafe_allow_html=True)
 
-    if not saved_notes:
-        st.warning("Pehle Upload Notes mein ja kar apni book ya notes upload karein.")
-        if st.button("📂 Upload Notes par jayein", type="primary"):
+    if not user_books:
+        st.warning("Pehle Upload Books mein ja kar apni book upload karein.")
+        if st.button("📂 Upload Books par jayein", type="primary"):
             go_to("upload")
     else:
+        topic_hint = st.text_input("Kisi khaas topic par MCQ chahiye? (Optional)", placeholder="Khali chhodein toh saved book se random banega")
         num_q = st.select_slider("Kitne MCQs chahiye?", options=[5, 10, 15], value=5)
+
         if st.button("MCQs Banao ⚡", type="primary"):
-            with st.spinner("Aapke notes se important MCQs ban rahe hain..."):
+            with st.spinner("MCQs ban rahe hain..."):
                 try:
-                    contents = [types.Part.from_bytes(data=n["bytes"], mime_type=n["mime"]) for n in saved_notes]
+                    matched = search_relevant_chunks(current_user, topic_hint, top_k=5)
+                    context_text = "\n\n".join([m["page_text"] for m in matched])
                     prompt = f"""
-                    Create {num_q} important exam-level Multiple Choice Questions (MCQs) strictly from the uploaded notes.
-                    Write in {target_language}. Give 4 options (A, B, C, D) for each question, and put the Answer Key at the very bottom.
+                    Create {num_q} exam-level MCQs strictly from this study material:
+                    {context_text}
+                    Write in {target_language}. Give 4 options (A, B, C, D) and put the Answer Key at the bottom.
                     """
-                    contents.append(prompt)
-                    ans = ask_gemini(contents)
+                    ans = ask_gemini(prompt)
                     st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
                 except Exception as e:
                     st.warning(str(e))
@@ -531,13 +485,15 @@ elif st.session_state.page == "checker":
                     3. Exact mistakes or missing keywords/diagrams.
                     4. Short improved answer for full marks.
                     """
-                    fb = ask_gemini([types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt])
-                    if st.session_state.voice_on:
-                        try:
-                            st.audio(generate_voice(fb, voice_id), format="audio/mp3")
-                        except Exception:
-                            pass
-                    st.markdown(f'<div class="answer-card">{fb}</div>', unsafe_allow_html=True)
+                    st.session_state.last_check_ans = ask_gemini([types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt])
                 except Exception as e:
                     st.warning(str(e))
-   
+
+        if st.session_state.last_check_ans:
+            st.markdown(f'<div class="answer-card">{st.session_state.last_check_ans}</div>', unsafe_allow_html=True)
+            if st.button("🔊 Feedback Awaaz mein Suno"):
+                with st.spinner("Voice ban rahi hai..."):
+                    try:
+                        st.audio(generate_voice(st.session_state.last_check_ans, voice_id), format="audio/mp3")
+                    except Exception:
+                        pass
