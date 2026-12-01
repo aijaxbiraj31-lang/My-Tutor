@@ -44,8 +44,10 @@ def sb_get(table, params):
     return r.json() if r.status_code == 200 else []
 
 def sb_post(table, payload):
-    r = requests.post(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, json=payload, timeout=20)
-    return r.status_code in (200, 201)
+    r = requests.post(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, json=payload, timeout=30)
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"Database Save Error ({r.status_code}): {r.text[:200]}")
+    return True
 
 def sb_delete(table, params):
     r = requests.delete(f"{SUPABASE_URL}/rest/v1/{table}", headers=SB_HEADERS, params=params, timeout=15)
@@ -113,7 +115,7 @@ def ask_gemini(contents):
                 break
     raise RuntimeError("Server abhi busy hai. Kripya 5 second baad try karein.")
 
-# --- Fast Indexing & Search (Within Seconds Answer) ---
+# --- Fast Indexing & Search (Batch Upload + Null-Byte Fix) ---
 def split_chunks(text, chunk_size=1200):
     text = re.sub(r"\s+", " ", text).strip()
     return [text[i:i+chunk_size] for i in range(0, len(text), chunk_size) if text[i:i+chunk_size].strip()]
@@ -123,7 +125,7 @@ def extract_and_store_file(username, uploaded_file):
     fbytes = uploaded_file.getvalue()
     extracted_text = ""
 
-    # 1. Fast PDF text extraction (0.1 sec)
+    # 1. Fast PDF text extraction
     if fname.lower().endswith(".pdf"):
         try:
             reader = PdfReader(io.BytesIO(fbytes))
@@ -132,18 +134,22 @@ def extract_and_store_file(username, uploaded_file):
         except Exception:
             extracted_text = ""
 
-    # 2. Image ya Scanned PDF ke liye ek baar Gemini OCR
+    # 2. Image ya Scanned PDF ke liye Gemini OCR
     if len(extracted_text) < 40:
         mime = uploaded_file.type or ("application/pdf" if fname.lower().endswith(".pdf") else "image/jpeg")
         ocr_prompt = "Extract ALL text, headings, formulas, and key diagram labels from this page accurately. Return only the extracted study text."
         extracted_text = ask_gemini([types.Part.from_bytes(data=fbytes, mime_type=mime), ocr_prompt])
 
+    # Null bytes hatana (Supabase crash fix)
+    extracted_text = extracted_text.replace("\x00", "")
     chunks = split_chunks(extracted_text)
     if not chunks:
-        return 0
+        raise RuntimeError(f"'{fname}' se koi text read nahi ho paya.")
 
+    # 25-25 chunks ke chhote batches mein save karna
     rows = [{"username": username, "book_name": fname, "page_text": c} for c in chunks]
-    sb_post("book_chunks", rows)
+    for i in range(0, len(rows), 25):
+        sb_post("book_chunks", rows[i:i+25])
     return len(rows)
 
 def get_user_books(username):
@@ -262,27 +268,33 @@ if not current_user:
         lu = st.text_input("Mobile Number ya Username", placeholder="Jaise: rahul123", key="lu")
         lp = st.text_input("4-Digit PIN", type="password", placeholder="****", key="lp")
         if st.button("Login Karein 🚀", type="primary", key="lb"):
-            u = clean_username(lu)
-            rows = sb_get("users", {"username": f"eq.{u}", "select": "*"})
-            if rows and rows[0]["pin_hash"] == hash_pin(lp):
-                create_session(u)
-                st.rerun()
-            else:
-                st.error("Galat Username ya PIN. Naye user hain toh 'New Account' banayein.")
+            try:
+                u = clean_username(lu)
+                rows = sb_get("users", {"username": f"eq.{u}", "select": "*"})
+                if rows and rows[0]["pin_hash"] == hash_pin(lp):
+                    create_session(u)
+                    st.rerun()
+                else:
+                    st.error("Galat Username ya PIN. Naye user hain toh 'New Account' banayein.")
+            except Exception as e:
+                st.error(str(e))
 
     with t2:
         ru = st.text_input("Apna Username / Mobile chunein", placeholder="Jaise: rahul123", key="ru")
         rp = st.text_input("4-Digit PIN banayein", type="password", placeholder="****", key="rp")
         if st.button("Account Banayein ✅", type="primary", key="rb"):
-            u = clean_username(ru)
-            if len(u) < 3 or len(rp.strip()) < 4:
-                st.warning("Username kam se kam 3 akshar aur PIN 4 digit ka hona chahiye.")
-            elif sb_get("users", {"username": f"eq.{u}", "select": "username"}):
-                st.error("Ye Username pehle se bana hai. Login karein.")
-            else:
-                sb_post("users", {"username": u, "pin_hash": hash_pin(rp)})
-                create_session(u)
-                st.rerun()
+            try:
+                u = clean_username(ru)
+                if len(u) < 3 or len(rp.strip()) < 4:
+                    st.warning("Username kam se kam 3 akshar aur PIN 4 digit ka hona chahiye.")
+                elif sb_get("users", {"username": f"eq.{u}", "select": "username"}):
+                    st.error("Ye Username pehle se bana hai. Login karein.")
+                else:
+                    sb_post("users", {"username": u, "pin_hash": hash_pin(rp)})
+                    create_session(u)
+                    st.rerun()
+            except Exception as e:
+                st.error(str(e))
     st.stop()
 
 # --- App State ---
@@ -352,12 +364,16 @@ elif st.session_state.page == "upload":
 
     if files:
         if st.button("Cloud mein Save Karein ☁️", type="primary"):
-            with st.spinner("Aapki books read aur permanently index ho rahi hain..."):
-                total_chunks = 0
-                for f in files:
-                    total_chunks += extract_and_store_file(current_user, f)
-                st.success(f"Done! {len(files)} file(s) permanently save ho gayi hain. Ab kabhi bhi 2 second mein sawal puchein!")
-                st.rerun()
+            with st.spinner("Aapki books read aur permanently save ho rahi hain..."):
+                try:
+                    total_chunks = 0
+                    for f in files:
+                        total_chunks += extract_and_store_file(current_user, f)
+                    st.success(f"Done! {len(files)} file(s) ({total_chunks} parts) permanently save ho gayi hain.")
+                    time.sleep(1)
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Upload failed: {str(e)}")
 
     if user_books:
         st.write("**Aapki Saved Library:**")
