@@ -7,119 +7,112 @@ import edge_tts
 
 # --- Page Config ---
 st.set_page_config(
-    page_title="TutorAI Pro — Smart Home Tutor",
+    page_title="TutorAI Pro",
     page_icon="🎓",
     layout="centered",
     initial_sidebar_state="collapsed"
 )
 
-# --- Premium Dark Glassmorphism CSS ---
+# --- Premium Font (Plus Jakarta Sans) & Clean Mobile App CSS ---
 st.markdown("""
 <style>
-    /* Default Streamlit branding chhupana */
-    #MainMenu {visibility: hidden;}
-    footer {visibility: hidden;}
-    header {visibility: hidden;}
+    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
-    /* Premium Dark Background */
+    #MainMenu, footer, header {visibility: hidden;}
+
+    html, body, [class*="css"], .stApp, button, input, textarea, select {
+        font-family: 'Plus Jakarta Sans', sans-serif !important;
+    }
+
     .stApp {
-        background: radial-gradient(circle at top left, #1e1b4b, #0f172a 55%, #020617 100%);
+        background: radial-gradient(circle at top, #17153b 0%, #0b0f19 55%, #05070d 100%);
         color: #f8fafc;
-        font-family: 'Inter', sans-serif;
     }
 
-    /* Hero Banner */
-    .hero-box {
-        background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(168, 85, 247, 0.15));
-        border: 1px solid rgba(139, 92, 246, 0.35);
-        border-radius: 20px;
-        padding: 24px 20px;
+    /* Compact Premium Header */
+    .app-header {
         text-align: center;
-        margin-bottom: 24px;
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        padding: 12px 0 20px 0;
     }
-    .hero-badge {
-        display: inline-block;
-        background: linear-gradient(90deg, #6366f1, #a855f7);
-        color: white;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 1.2px;
-        padding: 4px 12px;
-        border-radius: 999px;
-        margin-bottom: 10px;
-    }
-    .hero-title {
-        font-size: 32px;
+    .app-title {
+        font-size: 30px;
         font-weight: 800;
-        background: linear-gradient(90deg, #ffffff, #c4b5fd);
+        letter-spacing: -0.5px;
+        background: linear-gradient(90deg, #ffffff 0%, #a5b4fc 100%);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         margin: 0;
     }
-    .hero-sub {
-        color: #cbd5e1;
-        font-size: 14px;
-        margin-top: 6px;
+    .app-sub {
+        color: #94a3b8;
+        font-size: 13px;
+        font-weight: 500;
+        margin-top: 4px;
+    }
+    .status-pill {
+        display: inline-block;
+        margin-top: 12px;
+        padding: 5px 14px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: rgba(99, 102, 241, 0.15);
+        border: 1px solid rgba(129, 140, 248, 0.35);
+        color: #c7d2fe;
+    }
+
+    /* Home Menu Cards (Buttons) */
+    div.stButton > button {
+        width: 100%;
+        border-radius: 16px;
+        padding: 18px 20px;
+        font-size: 16px;
+        font-weight: 700;
+        background: rgba(30, 41, 59, 0.65);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+        color: #f8fafc;
+        transition: all 0.2s ease;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+    div.stButton > button:hover {
+        border-color: #818cf8;
+        background: rgba(49, 46, 129, 0.55);
+        transform: translateY(-2px);
+    }
+
+    /* Primary Action Button */
+    div.stButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+        border: none;
+        padding: 14px 20px;
+        box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
     }
 
     /* Answer Card */
     .answer-card {
-        background: rgba(30, 41, 59, 0.75);
-        border: 1px solid rgba(148, 163, 184, 0.22);
-        border-left: 4px solid #8b5cf6;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(129, 140, 248, 0.28);
+        border-left: 4px solid #818cf8;
         border-radius: 16px;
-        padding: 20px;
-        margin-top: 16px;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        padding: 18px;
+        margin-top: 14px;
+        line-height: 1.65;
+        font-size: 15px;
     }
 
-    /* Primary Gradient Button */
-    div.stButton > button[kind="primary"] {
-        background: linear-gradient(90deg, #6366f1, #8b5cf6);
-        color: white;
-        border: none;
-        border-radius: 12px;
-        padding: 12px 24px;
-        font-weight: 700;
-        font-size: 16px;
-        width: 100%;
-        box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4);
-        transition: all 0.2s ease;
+    /* Section Title */
+    .page-title {
+        font-size: 22px;
+        font-weight: 800;
+        margin: 8px 0 4px 0;
+        color: #ffffff;
     }
-    div.stButton > button[kind="primary"]:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 6px 20px rgba(139, 92, 246, 0.6);
-    }
-
-    /* Clean Tabs */
-    .stTabs [data-baseweb="tab-list"] {
-        gap: 8px;
-        background: rgba(15, 23, 42, 0.6);
-        padding: 6px;
-        border-radius: 14px;
-        border: 1px solid rgba(148, 163, 184, 0.15);
-    }
-    .stTabs [data-baseweb="tab"] {
-        border-radius: 10px;
-        color: #cbd5e1;
-        font-weight: 600;
-        padding: 8px 16px;
-    }
-    .stTabs [aria-selected="true"] {
-        background: linear-gradient(90deg, #6366f1, #8b5cf6) !important;
-        color: white !important;
+    .page-desc {
+        font-size: 13px;
+        color: #94a3b8;
+        margin-bottom: 16px;
     }
 </style>
-""", unsafe_allow_html=True)
-
-# --- Hero Header ---
-st.markdown("""
-<div class="hero-box">
-    <div class="hero-badge">AI HOME TUTOR • VOICE ENABLED</div>
-    <div class="hero-title">🎓 TutorAI Pro</div>
-    <div class="hero-sub">Apne notes upload karein, apni bhasha mein sawal puchein, aur AI teacher ki awaaz mein samjhein.</div>
-</div>
 """, unsafe_allow_html=True)
 
 # --- API Key Check ---
@@ -130,10 +123,20 @@ if not api_key:
 
 client = genai.Client(api_key=api_key)
 
-# --- Regional Voices (100% Free Neural Voices) ---
+# --- Session State Setup ---
+if "page" not in st.session_state:
+    st.session_state.page = "home"
+if "saved_notes" not in st.session_state:
+    st.session_state.saved_notes = []  # List of dicts: {name, bytes, mime}
+if "voice_label" not in st.session_state:
+    st.session_state.voice_label = "Hindi (Swara - Female)"
+if "voice_on" not in st.session_state:
+    st.session_state.voice_on = True
+
+# --- Voice Config ---
 VOICE_OPTIONS = {
-    "Hindi (Swara - Female)": ("hi-IN-SwaraNeural", "Hindi (Devanagari script so voice reads naturally)"),
-    "Hindi (Madhur - Male)": ("hi-IN-MadhurNeural", "Hindi (Devanagari script so voice reads naturally)"),
+    "Hindi (Swara - Female)": ("hi-IN-SwaraNeural", "Hindi (Devanagari script)"),
+    "Hindi (Madhur - Male)": ("hi-IN-MadhurNeural", "Hindi (Devanagari script)"),
     "Indian English (Neerja)": ("en-IN-NeerjaNeural", "Simple Indian English"),
     "Bengali (Tanishaa)": ("bn-IN-TanishaaNeural", "Bengali script"),
     "Marathi (Aarohi)": ("mr-IN-AarohiNeural", "Marathi (Devanagari script)"),
@@ -157,133 +160,204 @@ def generate_voice(text, voice_id):
     clean_text = re.sub(r"\s+", " ", clean_text).strip()[:2500]
     return asyncio.run(_tts_async(clean_text, voice_id))
 
-# --- Language & Voice Controls ---
-col1, col2 = st.columns([2, 1])
-with col1:
-    selected_voice_label = st.selectbox("🗣️ Tutor ki Bhasha aur Awaaz Chunein", list(VOICE_OPTIONS.keys()))
-with col2:
-    voice_enabled = st.toggle("🔊 Voice Reply On", value=True)
+def go_to(page_name):
+    st.session_state.page = page_name
+    st.rerun()
 
-voice_id, target_language = VOICE_OPTIONS[selected_voice_label]
+voice_id, target_language = VOICE_OPTIONS[st.session_state.voice_label]
 
-# --- Tabs for 2 Modes ---
-tab1, tab2 = st.tabs(["📖 AI Home Tutor", "✅ Answer-Sheet Checker"])
+# ==========================================================
+# PAGE 1: CLEAN HOME SCREEN
+# ==========================================================
+if st.session_state.page == "home":
+    notes_count = len(st.session_state.saved_notes)
+    status_text = f"✅ {notes_count} Notes Ready" if notes_count > 0 else "📂 Pehle apne notes upload karein"
 
-# ==================== TAB 1: AI HOME TUTOR ====================
-with tab1:
-    uploaded_files = st.file_uploader(
-        "📂 Notes ya Book Pages Upload Karein (Photos / PDFs)",
+    st.markdown(f"""
+    <div class="app-header">
+        <div class="app-title">🎓 TutorAI Pro</div>
+        <div class="app-sub">Aapka Personal AI Home Tutor</div>
+        <div class="status-pill">{status_text}</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("📂 Upload Notes", use_container_width=True):
+            go_to("upload")
+        if st.button("⚡ Daily MCQ", use_container_width=True):
+            go_to("mcq")
+    with col2:
+        if st.button("🎓 AI Home Tutor", use_container_width=True):
+            go_to("tutor")
+        if st.button("✅ Answer Checker", use_container_width=True):
+            go_to("checker")
+
+    st.markdown("<br>", unsafe_allow_html=True)
+    with st.expander("⚙️ Voice & Language Settings"):
+        st.session_state.voice_label = st.selectbox(
+            "Tutor ki Bhasha aur Awaaz",
+            list(VOICE_OPTIONS.keys()),
+            index=list(VOICE_OPTIONS.keys()).index(st.session_state.voice_label)
+        )
+        st.session_state.voice_on = st.toggle("🔊 Voice Reply On", value=st.session_state.voice_on)
+
+# ==========================================================
+# PAGE 2: UPLOAD NOTES
+# ==========================================================
+elif st.session_state.page == "upload":
+    if st.button("← Back to Home"):
+        go_to("home")
+
+    st.markdown('<div class="page-title">📂 Upload Notes</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Book pages, handwritten notes ki photos, ya PDF upload karein.</div>', unsafe_allow_html=True)
+
+    files = st.file_uploader(
+        "Photos ya PDF select karein",
         type=["pdf", "png", "jpg", "jpeg", "webp"],
-        accept_multiple_files=True,
-        key="tutor_files"
+        accept_multiple_files=True
     )
 
-    answer_style = st.selectbox(
-        "📝 Answer ka Style",
-        [
+    if files:
+        if st.button("Save Notes ✅", type="primary"):
+            st.session_state.saved_notes = []
+            for f in files:
+                mime = f.type or ("application/pdf" if f.name.lower().endswith(".pdf") else "image/jpeg")
+                st.session_state.saved_notes.append({
+                    "name": f.name,
+                    "bytes": f.getvalue(),
+                    "mime": mime
+                })
+            st.success(f"{len(st.session_state.saved_notes)} files save ho gayi hain! Ab Home par ja kar Tutor ya MCQ use karein.")
+
+    if st.session_state.saved_notes:
+        st.write("**Saved Files:**")
+        for item in st.session_state.saved_notes:
+            st.caption(f"📄 {item['name']}")
+        if st.button("Clear All Notes 🗑️"):
+            st.session_state.saved_notes = []
+            st.rerun()
+
+# ==========================================================
+# PAGE 3: AI HOME TUTOR
+# ==========================================================
+elif st.session_state.page == "tutor":
+    if st.button("← Back to Home"):
+        go_to("home")
+
+    st.markdown('<div class="page-title">🎓 AI Home Tutor</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Apne upload kiye huye notes se koi bhi doubt puchein.</div>', unsafe_allow_html=True)
+
+    if not st.session_state.saved_notes:
+        st.warning("Abhi koi notes upload nahi hain. Pehle Upload Notes mein ja kar photo/PDF add karein.")
+        if st.button("📂 Upload Notes par jayein", type="primary"):
+            go_to("upload")
+    else:
+        style = st.selectbox("Answer Format", [
             "Step-by-Step Teacher Explanation",
             "5-Mark Exam Answer (Points)",
-            "2-Mark Short Answer",
-            "5 Important MCQs (With Answers)"
-        ]
-    )
+            "2-Mark Short Answer"
+        ])
+        audio_q = st.audio_input("🎙️ Bol kar sawal puchein")
+        text_q = st.text_area("✍️ Ya yahan likhein", placeholder="Jaise: Ye topic simple bhasha mein samjhao...", height=80)
 
-    st.write("**Sawal likhein YA mic se bol kar puchein:**")
-    audio_question = st.audio_input("🎙️ Bol kar sawal puchein")
-    text_question = st.text_area(
-        "✍️ Ya yahan type karein",
-        placeholder="Jaise: Ye topic simple bhasha mein samjhao... (MCQs ke liye khali chhod sakte hain)",
-        height=80
-    )
+        if st.button("Samjho 🚀", type="primary"):
+            if not text_q.strip() and not audio_q:
+                st.warning("Kripya sawal likhein ya mic se bolein.")
+            else:
+                with st.spinner("AI Tutor answer taiyar kar raha hai..."):
+                    try:
+                        contents = [types.Part.from_bytes(data=n["bytes"], mime_type=n["mime"]) for n in st.session_state.saved_notes]
+                        if audio_q:
+                            contents.append(types.Part.from_bytes(data=audio_q.getvalue(), mime_type="audio/wav"))
+                        prompt = f"""
+                        You are a warm, expert Indian Home Tutor.
+                        STRICT RULE: Answer ONLY using the uploaded notes. If missing, politely say so in {target_language}.
+                        LANGUAGE: Write the entire response in {target_language}.
+                        FORMAT: {style}.
+                        QUESTION: {text_q if text_q.strip() else "Answer the student's audio question."}
+                        """
+                        contents.append(prompt)
+                        res = client.models.generate_content(model="gemini-2.5-flash", contents=contents)
+                        ans = res.text
 
-    if st.button("Tutor se Samjho 🚀", type="primary", key="tutor_btn"):
-        if not uploaded_files:
-            st.warning("Pehle apni notes ki Photos ya PDF upload kijiye.")
-        elif not text_question.strip() and not audio_question and answer_style != "5 Important MCQs (With Answers)":
-            st.warning("Kripya apna sawal type karein ya mic se bolein.")
-        else:
-            with st.spinner("AI Tutor aapke notes padh kar answer taiyar kar raha hai..."):
+                        if st.session_state.voice_on:
+                            try:
+                                st.audio(generate_voice(ans, voice_id), format="audio/mp3")
+                            except Exception:
+                                pass
+                        st.markdown(f'<div class="answer-card">{ans}</div>', unsafe_allow_html=True)
+                    except Exception as e:
+                        st.error(f"Error: {str(e)}")
+
+# ==========================================================
+# PAGE 4: DAILY MCQ
+# ==========================================================
+elif st.session_state.page == "mcq":
+    if st.button("← Back to Home"):
+        go_to("home")
+
+    st.markdown('<div class="page-title">⚡ Daily MCQ Practice</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Apne notes se turant exam-level MCQs banayein.</div>', unsafe_allow_html=True)
+
+    if not st.session_state.saved_notes:
+        st.warning("Pehle Upload Notes mein ja kar apni book ya notes upload karein.")
+        if st.button("📂 Upload Notes par jayein", type="primary"):
+            go_to("upload")
+    else:
+        num_q = st.select_slider("Kitne MCQs chahiye?", options=[5, 10, 15], value=5)
+        if st.button("MCQs Banao ⚡", type="primary"):
+            with st.spinner("Aapke notes se important MCQs ban rahe hain..."):
                 try:
-                    contents = []
-                    for file in uploaded_files:
-                        mime_type = file.type or ("application/pdf" if file.name.lower().endswith(".pdf") else "image/jpeg")
-                        contents.append(types.Part.from_bytes(data=file.getvalue(), mime_type=mime_type))
-
-                    if audio_question:
-                        contents.append(types.Part.from_bytes(data=audio_question.getvalue(), mime_type="audio/wav"))
-
+                    contents = [types.Part.from_bytes(data=n["bytes"], mime_type=n["mime"]) for n in st.session_state.saved_notes]
                     prompt = f"""
-                    You are a warm, expert Indian Home Tutor.
-                    STRICT RULE: Answer ONLY using the uploaded notes/book pages. If the topic is missing from the notes, politely say so in {target_language}.
-                    LANGUAGE RULE: Write the entire response in {target_language} so it can be read aloud naturally by a voice engine.
-                    FORMAT: {answer_style}.
-                    STUDENT QUESTION: {text_question if text_question.strip() else "Listen to the student's audio question (or create 5 MCQs if no audio was given)."}
+                    Create {num_q} important exam-level Multiple Choice Questions (MCQs) strictly from the uploaded notes.
+                    Write in {target_language}. Give 4 options (A, B, C, D) for each question, and put the Answer Key at the very bottom.
                     """
                     contents.append(prompt)
-
-                    response = client.models.generate_content(
-                        model="gemini-2.5-flash",
-                        contents=contents
-                    )
-                    answer_text = response.text
-
-                    # Voice Output
-                    if voice_enabled:
-                        with st.spinner("🔊 Regional voice generate ho rahi hai..."):
-                            try:
-                                audio_mp3 = generate_voice(answer_text, voice_id)
-                                st.audio(audio_mp3, format="audio/mp3", autoplay=False)
-                            except Exception:
-                                st.info("Voice generate hone mein thodi dikkat aayi, par text answer niche ready hai.")
-
-                    st.markdown(f'<div class="answer-card">{answer_text}</div>', unsafe_allow_html=True)
-
+                    res = client.models.generate_content(model="gemini-2.5-flash", contents=contents)
+                    st.markdown(f'<div class="answer-card">{res.text}</div>', unsafe_allow_html=True)
                 except Exception as e:
-                    st.error(f"Error aa gaya: {str(e)}")
+                    st.error(f"Error: {str(e)}")
 
-# ==================== TAB 2: ANSWER-SHEET CHECKER ====================
-with tab2:
-    st.caption("Apni copy mein likhe huye answer ki photo upload karein—AI teacher marks de kar galtiyan batayega.")
-    ans_photo = st.file_uploader(
-        "📸 Likhe huye Answer ki Photo Upload Karein",
-        type=["png", "jpg", "jpeg", "webp"],
-        key="checker_file"
-    )
-    max_marks = st.select_slider("Ye sawal kitne marks ka tha?", options=[2, 3, 5, 10], value=5)
+# ==========================================================
+# PAGE 5: ANSWER CHECKER
+# ==========================================================
+elif st.session_state.page == "checker":
+    if st.button("← Back to Home"):
+        go_to("home")
 
-    if st.button("Copy Check Karwao ✅", type="primary", key="check_btn"):
+    st.markdown('<div class="page-title">✅ Answer-Sheet Checker</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Copy mein likhe answer ki photo dalein—AI marks aur galtiyan batayega.</div>', unsafe_allow_html=True)
+
+    ans_photo = st.file_uploader("📸 Answer ki Photo Upload Karein", type=["png", "jpg", "jpeg", "webp"])
+    max_marks = st.select_slider("Total Marks", options=[2, 3, 5, 10], value=5)
+
+    if st.button("Copy Check Karwao ✅", type="primary"):
         if not ans_photo:
-            st.warning("Pehle apni handwritten answer sheet ki photo upload karein.")
+            st.warning("Pehle answer sheet ki photo upload karein.")
         else:
             with st.spinner("Teacher aapki copy check kar rahe hain..."):
                 try:
-                    mime_type = ans_photo.type or "image/jpeg"
+                    mime = ans_photo.type or "image/jpeg"
                     prompt = f"""
-                    You are a strict but helpful Indian board exam teacher checking a student's handwritten answer sheet photo.
-                    Write your feedback in {target_language}.
-                    1. Give marks out of {max_marks} clearly at the top.
-                    2. List what the student wrote well.
-                    3. List exact mistakes or missing points (like diagrams, keywords, steps).
-                    4. Show a short improved version to score full marks.
+                    You are a strict but helpful Indian board exam teacher checking this handwritten answer.
+                    Write feedback in {target_language}:
+                    1. Marks out of {max_marks} clearly at the top.
+                    2. Good points.
+                    3. Exact mistakes or missing keywords/diagrams.
+                    4. Short improved answer for full marks.
                     """
-                    response = client.models.generate_content(
+                    res = client.models.generate_content(
                         model="gemini-2.5-flash",
-                        contents=[
-                            types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime_type),
-                            prompt
-                        ]
+                        contents=[types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt]
                     )
-                    feedback_text = response.text
-
-                    if voice_enabled:
-                        with st.spinner("🔊 Teacher ka voice feedback ban raha hai..."):
-                            try:
-                                audio_mp3 = generate_voice(feedback_text, voice_id)
-                                st.audio(audio_mp3, format="audio/mp3")
-                            except Exception:
-                                pass
-
-                    st.markdown(f'<div class="answer-card">{feedback_text}</div>', unsafe_allow_html=True)
-
+                    fb = res.text
+                    if st.session_state.voice_on:
+                        try:
+                            st.audio(generate_voice(fb, voice_id), format="audio/mp3")
+                        except Exception:
+                            pass
+                    st.markdown(f'<div class="answer-card">{fb}</div>', unsafe_allow_html=True)
                 except Exception as e:
-                    st.error(f"Error aa gaya: {str(e)}")
+                    st.error(f"Error: {str(e)}")
