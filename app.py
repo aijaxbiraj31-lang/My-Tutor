@@ -531,4 +531,3 @@ elif st.session_state.page == "checker":
                     3. Exact mistakes or missing keywords/diagrams.
                     4. Short improved answer for full marks.
                     """
-   
