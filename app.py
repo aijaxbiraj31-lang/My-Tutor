@@ -170,7 +170,7 @@ def search_relevant_chunks(username, query, top_k=5):
     best = [r for s, r in scored[:top_k] if s > 0]
     return best if best else rows[:top_k]
 
-# --- Voice Config (Default: Hindi) ---
+# --- Voice Config (Fast, Engaging + Skip Hindi Before English Brackets) ---
 VOICE_OPTIONS = {
     "Hindi (Swara - Female)": ("hi-IN-SwaraNeural", "Hindi (Devanagari script)"),
     "Hindi (Madhur - Male)": ("hi-IN-MadhurNeural", "Hindi (Devanagari script)"),
@@ -185,10 +185,9 @@ VOICE_OPTIONS = {
 }
 
 async def _tts_async(text, voice_id):
-        communicate = edge_tts.Communicate(text, voice_id, rate="+18%", pitch="+2Hz")
-
-  
-async for chunk in communicate.stream():
+    communicate = edge_tts.Communicate(text, voice_id, rate="+18%", pitch="+2Hz")
+    audio_bytes = b""
+    async for chunk in communicate.stream():
         if chunk["type"] == "audio":
             audio_bytes += chunk["data"]
     return audio_bytes
@@ -203,7 +202,7 @@ def generate_voice(text, voice_id):
         prefix = (" ".join(kept_words) + " ") if kept_words else ""
         return prefix + eng_text
 
-    # Har English bracket (...) se pehle ke utne hi Hindi words voice se hata dega
+    # Remove Hindi words immediately preceding an English term in brackets
     while re.search(r"([^\n()]+?)\s*\(([A-Za-z0-9][A-Za-z0-9\s\-\/]*)\)", text):
         text = re.sub(
             r"([^\n()]+?)\s*\(([A-Za-z0-9][A-Za-z0-9\s\-\/]*)\)",
@@ -215,7 +214,6 @@ def generate_voice(text, voice_id):
     clean_text = re.sub(r"[*#_`~>\[\]()]", "", text)
     clean_text = re.sub(r"\s+", " ", clean_text).strip()[:2500]
     return asyncio.run(_tts_async(clean_text, voice_id))
-
 
 # --- Premium Font (Plus Jakarta Sans) & Clean Mobile App CSS ---
 st.markdown("""
