@@ -94,7 +94,7 @@ def logout_user():
     st.session_state.page = "home"
     st.rerun()
 
-# --- Smart Auto-Fallback Gemini Call ---
+# --- Smart Auto-Fallback Gemini Call (Consistent Output: temperature=0.0) ---
 FALLBACK_MODELS = [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
@@ -105,7 +105,11 @@ def ask_gemini(contents):
     for model_name in FALLBACK_MODELS:
         for _ in range(2):
             try:
-                res = client.models.generate_content(model=model_name, contents=contents)
+                res = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(temperature=0.0)
+                )
                 return res.text
             except Exception as e:
                 err = str(e)
@@ -202,7 +206,6 @@ def generate_voice(text, voice_id):
         prefix = (" ".join(kept_words) + " ") if kept_words else ""
         return prefix + eng_text
 
-    # Remove Hindi words immediately preceding an English term in brackets
     while re.search(r"([^\n()]+?)\s*\(([A-Za-z0-9][A-Za-z0-9\s\-\/]*)\)", text):
         text = re.sub(
             r"([^\n()]+?)\s*\(([A-Za-z0-9][A-Za-z0-9\s\-\/]*)\)",
@@ -405,14 +408,14 @@ elif st.session_state.page == "upload":
             st.rerun()
 
 # ==========================================================
-# PAGE 3: AI HOME TUTOR (Auto Hindi Voice)
+# PAGE 3: AI HOME TUTOR (Consistent + Same as Uploaded Option)
 # ==========================================================
 elif st.session_state.page == "tutor":
     if st.button("← Back to Home"):
         go_to("home")
 
     st.markdown('<div class="page-title">🎓 AI Home Tutor</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Apni saved library se koi bhi sawal puchein—answer aur Hindi voice turant milegi.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Apni saved library se koi bhi sawal puchein—answer aur voice turant milegi.</div>', unsafe_allow_html=True)
 
     if not user_books:
         st.warning("Abhi koi book saved nahi hai. Pehle Upload Books mein ja kar add karein.")
@@ -420,15 +423,16 @@ elif st.session_state.page == "tutor":
             go_to("upload")
     else:
         style = st.selectbox("Answer Format", [
+            "Same as Uploaded (Exact Book Text)",
             "Step-by-Step Teacher Explanation",
             "5-Mark Exam Answer (Points)",
             "2-Mark Short Answer"
         ])
         audio_q = st.audio_input("🎙️ Bol kar sawal puchein")
-        text_q = st.text_area("✍️ Ya yahan likhein", placeholder="Jaise: Photosynthesis kya hota hai? ya Chapter 2 samjhao...", height=80)
+        text_q = st.text_area("✍️ Ya yahan likhein", placeholder="Jaise: Line clearance kya h...", height=80)
 
         if st.button("Samjho ⚡", type="primary"):
-            with st.spinner("Answer aur Hindi voice taiyar ho rahi hai..."):
+            with st.spinner("Answer aur voice taiyar ho rahi hai..."):
                 try:
                     matched = search_relevant_chunks(current_user, text_q, top_k=5)
                     context_text = "\n\n".join([f"[Book: {m['book_name']}]\n{m['page_text']}" for m in matched])
@@ -437,16 +441,32 @@ elif st.session_state.page == "tutor":
                     if audio_q:
                         contents.append(types.Part.from_bytes(data=audio_q.getvalue(), mime_type="audio/wav"))
 
-                    prompt = f"""
-                    You are a fast, warm Indian Home Tutor.
-                    STUDY MATERIAL FROM STUDENT'S SAVED BOOKS:
-                    {context_text}
+                    q_text = text_q.strip() if text_q.strip() else "Listen to the student's audio question (or give the main topic from the study material above)."
 
-                    STRICT RULE: Answer ONLY using the study material above. If missing, politely say so in {target_language}.
-                    LANGUAGE: Write clearly in {target_language} so it sounds natural when spoken aloud.
-                    FORMAT: {style}.
-                    STUDENT QUESTION: {text_q.strip() if text_q.strip() else "Listen to the student's audio question (or explain the main topic from the study material above)."}
-                    """
+                    if style == "Same as Uploaded (Exact Book Text)":
+                        prompt = f"""
+                        STUDY MATERIAL FROM STUDENT'S UPLOADED BOOK:
+                        {context_text}
+
+                        STRICT INSTRUCTIONS:
+                        1. Return the EXACT relevant text, headings, and bullet points from the study material above that answer the student's question.
+                        2. Do NOT rewrite, summarize, translate, or change the wording. Keep it word-for-word identical to the uploaded material.
+                        3. Do NOT add any greetings or intro/outro lines (no "Hello", "Namaste", "Are beta", etc.).
+                        4. If the topic is missing from the study material, simply state that it is not in the uploaded notes.
+                        STUDENT QUESTION: {q_text}
+                        """
+                    else:
+                        prompt = f"""
+                        You are a direct, clear Indian Home Tutor.
+                        STUDY MATERIAL FROM STUDENT'S SAVED BOOKS:
+                        {context_text}
+
+                        STRICT RULE: Answer ONLY using the study material above. Do NOT add unnecessary greetings. Be consistent and stick strictly to the facts in the material. If missing, politely say so in {target_language}.
+                        LANGUAGE: Write clearly in {target_language} so it sounds natural when spoken aloud.
+                        FORMAT: {style}.
+                        STUDENT QUESTION: {q_text}
+                        """
+
                     contents.append(prompt)
                     ans = ask_gemini(contents)
                     st.session_state.last_tutor_ans = ans
