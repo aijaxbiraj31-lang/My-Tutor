@@ -187,7 +187,8 @@ VOICE_OPTIONS = {
 async def _tts_async(text, voice_id):
         communicate = edge_tts.Communicate(text, voice_id, rate="+18%", pitch="+2Hz")
 
-    async for chunk in communicate.stream():
+  
+async for chunk in communicate.stream():
         if chunk["type"] == "audio":
             audio_bytes += chunk["data"]
     return audio_bytes
