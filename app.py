@@ -115,7 +115,7 @@ def ask_gemini(contents):
                 break
     raise RuntimeError("Server abhi busy hai. Kripya 5 second baad try karein.")
 
-# --- Fast Indexing & Search (Batch Upload + Null-Byte Fix) ---
+# --- Fast Indexing & Search ---
 def split_chunks(text, chunk_size=1200):
     text = re.sub(r"\s+", " ", text).strip()
     return [text[i:i+chunk_size] for i in range(0, len(text), chunk_size) if text[i:i+chunk_size].strip()]
@@ -125,7 +125,6 @@ def extract_and_store_file(username, uploaded_file):
     fbytes = uploaded_file.getvalue()
     extracted_text = ""
 
-    # 1. Fast PDF text extraction
     if fname.lower().endswith(".pdf"):
         try:
             reader = PdfReader(io.BytesIO(fbytes))
@@ -134,19 +133,16 @@ def extract_and_store_file(username, uploaded_file):
         except Exception:
             extracted_text = ""
 
-    # 2. Image ya Scanned PDF ke liye Gemini OCR
     if len(extracted_text) < 40:
         mime = uploaded_file.type or ("application/pdf" if fname.lower().endswith(".pdf") else "image/jpeg")
         ocr_prompt = "Extract ALL text, headings, formulas, and key diagram labels from this page accurately. Return only the extracted study text."
         extracted_text = ask_gemini([types.Part.from_bytes(data=fbytes, mime_type=mime), ocr_prompt])
 
-    # Null bytes hatana (Supabase crash fix)
     extracted_text = extracted_text.replace("\x00", "")
     chunks = split_chunks(extracted_text)
     if not chunks:
         raise RuntimeError(f"'{fname}' se koi text read nahi ho paya.")
 
-    # 25-25 chunks ke chhote batches mein save karna
     rows = [{"username": username, "book_name": fname, "page_text": c} for c in chunks]
     for i in range(0, len(rows), 25):
         sb_post("book_chunks", rows[i:i+25])
@@ -174,7 +170,7 @@ def search_relevant_chunks(username, query, top_k=5):
     best = [r for s, r in scored[:top_k] if s > 0]
     return best if best else rows[:top_k]
 
-# --- Voice Config ---
+# --- Voice Config (Default: Hindi) ---
 VOICE_OPTIONS = {
     "Hindi (Swara - Female)": ("hi-IN-SwaraNeural", "Hindi (Devanagari script)"),
     "Hindi (Madhur - Male)": ("hi-IN-MadhurNeural", "Hindi (Devanagari script)"),
@@ -302,10 +298,16 @@ if "page" not in st.session_state:
     st.session_state.page = "home"
 if "voice_label" not in st.session_state:
     st.session_state.voice_label = "Hindi (Swara - Female)"
+if "voice_on" not in st.session_state:
+    st.session_state.voice_on = True
 if "last_tutor_ans" not in st.session_state:
     st.session_state.last_tutor_ans = ""
+if "last_tutor_audio" not in st.session_state:
+    st.session_state.last_tutor_audio = None
 if "last_check_ans" not in st.session_state:
     st.session_state.last_check_ans = ""
+if "last_check_audio" not in st.session_state:
+    st.session_state.last_check_audio = None
 
 def go_to(p):
     st.session_state.page = p
@@ -346,6 +348,7 @@ if st.session_state.page == "home":
             list(VOICE_OPTIONS.keys()),
             index=list(VOICE_OPTIONS.keys()).index(st.session_state.voice_label)
         )
+        st.session_state.voice_on = st.toggle("🔊 Auto Voice Reply (Hindi/Regional)", value=st.session_state.voice_on)
         st.markdown("---")
         if st.button("🚪 Logout", use_container_width=True):
             logout_user()
@@ -384,14 +387,14 @@ elif st.session_state.page == "upload":
             st.rerun()
 
 # ==========================================================
-# PAGE 3: AI HOME TUTOR (2-3 Second Super-Fast Answer)
+# PAGE 3: AI HOME TUTOR (Auto Hindi Voice)
 # ==========================================================
 elif st.session_state.page == "tutor":
     if st.button("← Back to Home"):
         go_to("home")
 
     st.markdown('<div class="page-title">🎓 AI Home Tutor</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Apni saved library se koi bhi sawal puchein—answer turant aayega.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Apni saved library se koi bhi sawal puchein—answer aur Hindi voice turant milegi.</div>', unsafe_allow_html=True)
 
     if not user_books:
         st.warning("Abhi koi book saved nahi hai. Pehle Upload Books mein ja kar add karein.")
@@ -407,7 +410,7 @@ elif st.session_state.page == "tutor":
         text_q = st.text_area("✍️ Ya yahan likhein", placeholder="Jaise: Photosynthesis kya hota hai? ya Chapter 2 samjhao...", height=80)
 
         if st.button("Samjho ⚡", type="primary"):
-            with st.spinner("Library search karke answer nikal raha hai..."):
+            with st.spinner("Answer aur Hindi voice taiyar ho rahi hai..."):
                 try:
                     matched = search_relevant_chunks(current_user, text_q, top_k=5)
                     context_text = "\n\n".join([f"[Book: {m['book_name']}]\n{m['page_text']}" for m in matched])
@@ -422,23 +425,28 @@ elif st.session_state.page == "tutor":
                     {context_text}
 
                     STRICT RULE: Answer ONLY using the study material above. If missing, politely say so in {target_language}.
-                    LANGUAGE: Write clearly in {target_language}.
+                    LANGUAGE: Write clearly in {target_language} so it sounds natural when spoken aloud.
                     FORMAT: {style}.
                     STUDENT QUESTION: {text_q.strip() if text_q.strip() else "Listen to the student's audio question (or explain the main topic from the study material above)."}
                     """
                     contents.append(prompt)
-                    st.session_state.last_tutor_ans = ask_gemini(contents)
+                    ans = ask_gemini(contents)
+                    st.session_state.last_tutor_ans = ans
+
+                    if st.session_state.voice_on:
+                        try:
+                            st.session_state.last_tutor_audio = generate_voice(ans, voice_id)
+                        except Exception:
+                            st.session_state.last_tutor_audio = None
+                    else:
+                        st.session_state.last_tutor_audio = None
                 except Exception as e:
                     st.warning(str(e))
 
+        if st.session_state.last_tutor_audio:
+            st.audio(st.session_state.last_tutor_audio, format="audio/mp3", autoplay=True)
         if st.session_state.last_tutor_ans:
             st.markdown(f'<div class="answer-card">{st.session_state.last_tutor_ans}</div>', unsafe_allow_html=True)
-            if st.button("🔊 Awaaz mein Suno"):
-                with st.spinner("Voice ban rahi hai..."):
-                    try:
-                        st.audio(generate_voice(st.session_state.last_tutor_ans, voice_id), format="audio/mp3")
-                    except Exception:
-                        st.info("Voice generate nahi ho payi, dobara try karein.")
 
 # ==========================================================
 # PAGE 4: DAILY MCQ
@@ -474,14 +482,14 @@ elif st.session_state.page == "mcq":
                     st.warning(str(e))
 
 # ==========================================================
-# PAGE 5: ANSWER CHECKER
+# PAGE 5: ANSWER CHECKER (Auto Hindi Voice)
 # ==========================================================
 elif st.session_state.page == "checker":
     if st.button("← Back to Home"):
         go_to("home")
 
     st.markdown('<div class="page-title">✅ Answer-Sheet Checker</div>', unsafe_allow_html=True)
-    st.markdown('<div class="page-desc">Copy mein likhe answer ki photo dalein—AI marks aur galtiyan batayega.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="page-desc">Copy mein likhe answer ki photo dalein—AI marks aur galtiyan Hindi voice mein batayega.</div>', unsafe_allow_html=True)
 
     ans_photo = st.file_uploader("📸 Answer ki Photo Upload Karein", type=["png", "jpg", "jpeg", "webp"])
     max_marks = st.select_slider("Total Marks", options=[2, 3, 5, 10], value=5)
@@ -501,15 +509,20 @@ elif st.session_state.page == "checker":
                     3. Exact mistakes or missing keywords/diagrams.
                     4. Short improved answer for full marks.
                     """
-                    st.session_state.last_check_ans = ask_gemini([types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt])
+                    fb = ask_gemini([types.Part.from_bytes(data=ans_photo.getvalue(), mime_type=mime), prompt])
+                    st.session_state.last_check_ans = fb
+
+                    if st.session_state.voice_on:
+                        try:
+                            st.session_state.last_check_audio = generate_voice(fb, voice_id)
+                        except Exception:
+                            st.session_state.last_check_audio = None
+                    else:
+                        st.session_state.last_check_audio = None
                 except Exception as e:
                     st.warning(str(e))
 
-        if st.session_state.last_check_ans:
-            st.markdown(f'<div class="answer-card">{st.session_state.last_check_ans}</div>', unsafe_allow_html=True)
-            if st.button("🔊 Feedback Awaaz mein Suno"):
-                with st.spinner("Voice ban rahi hai..."):
-                    try:
-                        st.audio(generate_voice(st.session_state.last_check_ans, voice_id), format="audio/mp3")
-                    except Exception:
-                        pass
+    if st.session_state.last_check_audio:
+        st.audio(st.session_state.last_check_audio, format="audio/mp3", autoplay=True)
+    if st.session_state.last_check_ans:
+        st.markdown(f'<div class="answer-card">{st.session_state.last_check_ans}</div>', unsafe_allow_html=True)
