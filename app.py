@@ -193,9 +193,28 @@ async def _tts_async(text, voice_id):
     return audio_bytes
 
 def generate_voice(text, voice_id):
+    def replace_hindi_before_english(match):
+        before_text = match.group(1)
+        eng_text = match.group(2).strip()
+        eng_word_count = len(eng_text.split())
+        words = before_text.split()
+        kept_words = words[:-eng_word_count] if len(words) >= eng_word_count else []
+        prefix = (" ".join(kept_words) + " ") if kept_words else ""
+        return prefix + eng_text
+
+    # Har English bracket (...) se pehle ke utne hi Hindi words voice se hata dega
+    while re.search(r"([^\n()]+?)\s*\(([A-Za-z0-9][A-Za-z0-9\s\-\/]*)\)", text):
+        text = re.sub(
+            r"([^\n()]+?)\s*\(([A-Za-z0-9][A-Za-z0-9\s\-\/]*)\)",
+            replace_hindi_before_english,
+            text,
+            count=1
+        )
+
     clean_text = re.sub(r"[*#_`~>\[\]()]", "", text)
     clean_text = re.sub(r"\s+", " ", clean_text).strip()[:2500]
     return asyncio.run(_tts_async(clean_text, voice_id))
+
 
 # --- Premium Font (Plus Jakarta Sans) & Clean Mobile App CSS ---
 st.markdown("""
